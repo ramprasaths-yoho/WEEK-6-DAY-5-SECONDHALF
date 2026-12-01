@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic Document Search</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+  h1 { font-size: 1.5rem; }
+  .bar { display: flex; gap: .5rem; margin-bottom: .5rem; }
+  input, select, button { padding: .6rem .8rem; font-size: 1rem; border: 1px solid #cbd5e1; border-radius: 6px; }
+  #q { flex: 1; }
+  button { background: #2563eb; color: #fff; border: 0; cursor: pointer; }
+  .result { border: 1px solid #e2e8f0; border-radius: 8px; padding: .8rem 1rem; margin: .8rem 0; }
+  .meta { font-size: .85rem; color: #64748b; margin-bottom: .4rem; }
+  mark { background: #fde68a; padding: 0 2px; border-radius: 2px; }
+  #status { color: #64748b; margin: .5rem 0; }
+</style>
+</head>
+<body>
+<h1>Semantic Document Search</h1>
+<div class="bar">
+  <input id="key" type="password" placeholder="API key" style="width:180px">
+  <select id="topk"><option>3</option><option selected>5</option><option>10</option></select>
+</div>
+<div class="bar">
+  <input id="q" placeholder="Ask a question about your documents..." autofocus>
+  <button id="go">Search</button>
+</div>
+<div id="status"></div>
+<div id="results"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function highlight(text, query) {
+  let html = esc(text);
+  const terms = [...new Set(query.toLowerCase().split(/\W+/).filter(t => t.length > 2))];
+  for (const t of terms) {
+    html = html.replace(new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'), '<mark>$1</mark>');
+  }
+  return html;
+}
+
+function snippet(text, query, max = 350) {
+  const lower = text.toLowerCase();
+  const terms = query.toLowerCase().split(/\W+/).filter(t => t.length > 2);
+  let pos = terms.map(t => lower.indexOf(t)).filter(i => i >= 0).sort((a, b) => a - b)[0] ?? 0;
+  const start = Math.max(0, pos - 80);
+  return (start > 0 ? '…' : '') + text.slice(start, start + max) + (start + max < text.length ? '…' : '');
+}
+
+async function run() {
+  const query = $('q').value.trim();
+  if (!query) return;
+  $('status').textContent = 'Searching…';
+  $('results').innerHTML = '';
+  try {
+    const t0 = performance.now();
+    const r = await fetch('/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': $('key').value },
+      body: JSON.stringify({ query, top_k: +$('topk').value })
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data = await r.json();
+    const hits = Array.isArray(data) ? data : data.results;
+    $('status').textContent = `${hits.length} results in ${Math.round(performance.now() - t0)} ms`;
+    $('results').innerHTML = hits.map(h => {
+      const m = h.metadata || h.payload || {};
+      const src = h.source ?? m.source, page = h.page ?? m.page, score = h.score;
+      const text = h.text ?? h.content ?? m.text ?? '';
+      return `<div class="result">
+        <div class="meta">${esc(String(src))} · page ${esc(String(page ?? '?'))} · score ${score != null ? (+score).toFixed(3) : '-'}</div>
+        <div>${highlight(snippet(text, query), query)}</div></div>`;
+    }).join('') || '<p>No results.</p>';
+  } catch (e) {
+    $('status').textContent = 'Error: ' + e.message;
+  }
+}
+$('go').onclick = run;
+$('q').addEventListener('keydown', e => e.key === 'Enter' && run());
+</script>
+</body>
+</html>
